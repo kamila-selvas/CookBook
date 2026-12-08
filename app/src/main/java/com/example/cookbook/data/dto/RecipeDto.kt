@@ -31,7 +31,10 @@ data class RecipeDto(
     val porciones: Int? = null,
 
     @SerializedName("es_favorita")
-    val esFavorita: Boolean = false
+    val esFavorita: Boolean = false,
+
+    @SerializedName("usuario_id")
+    val usuarioId: Int? = null
 )
 
 data class RecipeRequestDto(
@@ -61,4 +64,23 @@ data class RecipeRequestDto(
 
     @SerializedName("es_favorita")
     val esFavorita: Boolean = false
+)
+
+data class FavoriteRecipeRequestDto(
+    @SerializedName("es_favorita")
+    val esFavorita: Boolean
+)
+
+data class FavoriteRecipeResponseDto(
+    @SerializedName("id")
+    val id: Int? = null,
+
+    @SerializedName("es_favorita")
+    val esFavorita: Boolean? = null,
+
+    @SerializedName("mensaje")
+    val mensaje: String? = null,
+
+    @SerializedName("message")
+    val message: String? = null
 )

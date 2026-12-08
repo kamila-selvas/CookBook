@@ -1,14 +1,15 @@
 package com.example.cookbook.data.repository
 
 import com.example.cookbook.data.api.AuthApiService
+import com.example.cookbook.data.api.NetworkErrorMapper
 import com.example.cookbook.data.dto.LoginRequestDto
 import com.example.cookbook.data.dto.RegisterRequestDto
 import com.example.cookbook.data.local.SessionManager
 import com.example.cookbook.data.mapper.toDomain
+import com.example.cookbook.domain.model.UserRole
 import com.example.cookbook.domain.model.UserSession
 import com.example.cookbook.domain.repository.AuthRepository
-import retrofit2.HttpException
-import java.io.IOException
+import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 
 class NetworkAuthRepository @Inject constructor(
@@ -26,13 +27,8 @@ class NetworkAuthRepository @Inject constructor(
             val response = authApiService.register(request)
             val message = response.mensaje ?: response.message ?: "Registro completado con éxito."
             Result.success(message)
-        } catch (e: HttpException) {
-            val errorMessage = parseHttpError(e)
-            Result.failure(Exception(errorMessage))
-        } catch (e: IOException) {
-            Result.failure(Exception("Error de conexión. Verifica el acceso a la red de tu dispositivo."))
         } catch (e: Exception) {
-            Result.failure(Exception(e.message ?: "Ocurrió un error inesperado durante el registro."))
+            Result.failure(NetworkErrorMapper.mapThrowable(e, NetworkErrorMapper.Context.AUTH_REGISTER))
         }
     }
 
@@ -48,17 +44,15 @@ class NetworkAuthRepository @Inject constructor(
             sessionManager.saveSession(
                 token = session.token,
                 tokenType = session.tokenType,
-                email = session.email
+                email = session.email,
+                name = session.name,
+                role = session.role.name,
+                userId = session.userId
             )
 
             Result.success(session)
-        } catch (e: HttpException) {
-            val errorMessage = parseHttpError(e)
-            Result.failure(Exception(errorMessage))
-        } catch (e: IOException) {
-            Result.failure(Exception("Error de conexión. Verifica el acceso a la red de tu dispositivo."))
         } catch (e: Exception) {
-            Result.failure(Exception(e.message ?: "Ocurrió un error inesperado al iniciar sesión."))
+            Result.failure(NetworkErrorMapper.mapThrowable(e, NetworkErrorMapper.Context.AUTH_LOGIN))
         }
     }
 
@@ -72,35 +66,18 @@ class NetworkAuthRepository @Inject constructor(
 
     override fun getSession(): UserSession? {
         val token = sessionManager.getAuthToken() ?: return null
+        val roleStr = sessionManager.getUserRole()
         return UserSession(
             token = token,
             tokenType = sessionManager.getTokenType(),
             email = sessionManager.getUserEmail(),
-            name = sessionManager.getUserName()
+            name = sessionManager.getUserName(),
+            role = UserRole.fromString(roleStr),
+            userId = sessionManager.getUserId()
         )
     }
 
-    private fun parseHttpError(e: HttpException): String {
-        return try {
-            val errorBody = e.response()?.errorBody()?.string()
-            if (!errorBody.isNullOrBlank() && errorBody.contains("detail")) {
-                val detailPattern = """"detail"\s*:\s*"([^"]+)"""".toRegex()
-                val match = detailPattern.find(errorBody)
-                if (match != null) {
-                    return match.groupValues[1]
-                }
-            }
-            when (e.code()) {
-                400 -> "Datos incorrectos. Revisa los campos enviados."
-                401 -> "Correo o contraseña incorrectos."
-                404 -> "Servicio o usuario no encontrado."
-                409 -> "El correo electrónico ya está registrado."
-                422 -> "Error de validación. Revisa el formato de correo o contraseña."
-                500 -> "Error en el servidor. Intenta de nuevo más tarde."
-                else -> "Error en la petición (Código ${e.code()})"
-            }
-        } catch (_: Exception) {
-            "Error de comunicación con el servidor (Código ${e.code()})"
-        }
+    override fun observeSessionExpired(): Flow<Unit> {
+        return sessionManager.sessionExpiredEvents
     }
 }

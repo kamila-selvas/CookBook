@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
@@ -72,6 +73,7 @@ fun RecipeListScreen(
     viewModel: RecipeListViewModel,
     onRecipeClick: (Int) -> Unit,
     onCreateRecipeClick: () -> Unit,
+    onContactClick: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -134,6 +136,13 @@ fun RecipeListScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onContactClick) {
+                        Icon(
+                            imageVector = Icons.Default.Email,
+                            contentDescription = "Contacto y Soporte",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     IconButton(onClick = { viewModel.refreshRecipes(isManual = true) }) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
@@ -160,13 +169,15 @@ fun RecipeListScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = onCreateRecipeClick,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Nueva Receta")
+            if (uiState.permissions.canCreateRecipe) {
+                FloatingActionButton(
+                    onClick = onCreateRecipeClick,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Nueva Receta")
+                }
             }
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -432,7 +443,11 @@ fun RecipeListScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Presiona el botón '+' para agregar una receta o pulsa para recargar.",
+                                text = if (uiState.permissions.canCreateRecipe) {
+                                    "Presiona el botón '+' para agregar una receta o pulsa para recargar."
+                                } else {
+                                    "Pulsa para recargar."
+                                },
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
@@ -461,8 +476,12 @@ fun RecipeListScreen(
                             items = uiState.filteredRecipes,
                             key = { it.id }
                         ) { recipe ->
+                            val isOwned = uiState.permissions.currentUserId != null &&
+                                recipe.usuarioId != null &&
+                                recipe.usuarioId == uiState.permissions.currentUserId
                             RecipeCard(
                                 recipe = recipe,
+                                isOwnedByCurrentUser = isOwned,
                                 onClick = { onRecipeClick(recipe.id) }
                             )
                         }

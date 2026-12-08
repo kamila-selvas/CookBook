@@ -38,10 +38,45 @@ data class LoginRequestDto(
     val password: String
 )
 
+data class LoginUserDto(
+    @SerializedName(value = "id", alternate = ["user_id", "usuario_id"])
+    val id: Int? = null,
+
+    @SerializedName(value = "nombre", alternate = ["name"])
+    val nombre: String? = null,
+
+    @SerializedName(value = "correo", alternate = ["email"])
+    val correo: String? = null,
+
+    @SerializedName("role")
+    val role: String? = null,
+
+    @SerializedName("rol")
+    val rol: String? = null
+)
+
 data class LoginResponseDto(
     @SerializedName("access_token")
     val accessToken: String,
 
     @SerializedName("token_type")
-    val tokenType: String = "bearer"
+    val tokenType: String = "bearer",
+
+    @SerializedName(value = "user_id", alternate = ["usuario_id", "userId", "id"])
+    val userId: Int? = null,
+
+    @SerializedName(value = "nombre", alternate = ["name"])
+    val nombre: String? = null,
+
+    @SerializedName(value = "correo", alternate = ["email"])
+    val correo: String? = null,
+
+    @SerializedName("role")
+    val role: String? = null,
+
+    @SerializedName("rol")
+    val rol: String? = null,
+
+    @SerializedName(value = "usuario", alternate = ["user"])
+    val usuario: LoginUserDto? = null
 )

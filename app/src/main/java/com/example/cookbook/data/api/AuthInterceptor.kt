@@ -11,17 +11,33 @@ class AuthInterceptor @Inject constructor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
+        val path = originalRequest.url.encodedPath
+
+        // Peticiones públicas de autenticación (Login/Registro)
+        val isAuthEndpoint = path.contains("api/auth/login") || path.contains("api/auth/registro")
 
         val token = sessionManager.getAuthToken()
-        if (token.isNullOrBlank() || originalRequest.header("Authorization") != null) {
-            return chain.proceed(originalRequest)
+        val hasExistingAuthHeader = originalRequest.header("Authorization") != null
+
+        val requestToProceed = if (!token.isNullOrBlank() && !hasExistingAuthHeader && !isAuthEndpoint) {
+            val tokenType = sessionManager.getTokenType().replaceFirstChar { it.uppercase() }
+            originalRequest.newBuilder()
+                .header("Authorization", "$tokenType $token")
+                .build()
+        } else {
+            originalRequest
         }
 
-        val tokenType = sessionManager.getTokenType().replaceFirstChar { it.uppercase() }
-        val authenticatedRequest = originalRequest.newBuilder()
-            .header("Authorization", "$tokenType $token")
-            .build()
+        val response = chain.proceed(requestToProceed)
 
-        return chain.proceed(authenticatedRequest)
+        // Si una petición autenticada recibe 401 Unauthorized, notificar expiración global de sesión
+        if (response.code == 401 && !isAuthEndpoint) {
+            val hadAuth = !token.isNullOrBlank() || hasExistingAuthHeader
+            if (hadAuth) {
+                sessionManager.notifySessionExpired()
+            }
+        }
+
+        return response
     }
 }

@@ -4,6 +4,8 @@ import com.example.cookbook.domain.model.UserSession
 import com.example.cookbook.domain.repository.AuthRepository
 import com.example.cookbook.domain.usecase.LoginUseCase
 import com.example.cookbook.ui.auth.LoginViewModel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -18,6 +20,7 @@ class FakeAuthRepository : AuthRepository {
     override fun logout() {}
     override fun isLoggedIn(): Boolean = true
     override fun getSession(): UserSession? = UserSession(token = "fake_token", email = "user@test.com")
+    override fun observeSessionExpired(): Flow<Unit> = emptyFlow()
 }
 
 class LoginViewModelTest {

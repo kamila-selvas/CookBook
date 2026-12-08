@@ -3,7 +3,9 @@ package com.example.cookbook.ui.navigation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
@@ -12,10 +14,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.cookbook.di.SessionEntryPoint
+import com.example.cookbook.domain.usecase.ObserveSessionExpiredUseCase
 import com.example.cookbook.ui.auth.LoginScreen
 import com.example.cookbook.ui.auth.LoginViewModel
 import com.example.cookbook.ui.auth.RegisterScreen
 import com.example.cookbook.ui.auth.RegisterViewModel
+import com.example.cookbook.ui.contact.ContactScreen
+import com.example.cookbook.ui.contact.ContactViewModel
 import com.example.cookbook.ui.recipes.CameraScreen
 import com.example.cookbook.ui.recipes.CameraViewModel
 import com.example.cookbook.ui.recipes.CookingModeScreen
@@ -26,13 +32,41 @@ import com.example.cookbook.ui.recipes.RecipeFormScreen
 import com.example.cookbook.ui.recipes.RecipeFormViewModel
 import com.example.cookbook.ui.recipes.RecipeListScreen
 import com.example.cookbook.ui.recipes.RecipeListViewModel
+import dagger.hilt.android.EntryPointAccessors
 
 @Composable
 fun AppNavHost(
     modifier: Modifier = Modifier,
     startDestination: String = Screen.Login.route,
-    navController: NavHostController = rememberNavController()
+    navController: NavHostController = rememberNavController(),
+    observeSessionExpiredUseCase: ObserveSessionExpiredUseCase? = null
 ) {
+    val context = LocalContext.current
+    val sessionUseCase = observeSessionExpiredUseCase ?: remember(context) {
+        try {
+            EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                SessionEntryPoint::class.java
+            ).observeSessionExpiredUseCase()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    if (sessionUseCase != null) {
+        LaunchedEffect(sessionUseCase) {
+            sessionUseCase().collect {
+                val currentRoute = navController.currentBackStackEntry?.destination?.route
+                if (currentRoute != Screen.Login.route) {
+                    navController.navigate(Screen.Login.route) {
+                        popUpTo(navController.graph.id) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+            }
+        }
+    }
+
     NavHost(
         navController = navController,
         startDestination = startDestination,
@@ -76,9 +110,13 @@ fun AppNavHost(
                 onCreateRecipeClick = {
                     navController.navigate(Screen.RecipeCreate.route)
                 },
+                onContactClick = {
+                    navController.navigate(Screen.Contact.route)
+                },
                 onLogout = {
                     navController.navigate(Screen.Login.route) {
-                        popUpTo(0) { inclusive = true }
+                        popUpTo(navController.graph.id) { inclusive = true }
+                        launchSingleTop = true
                     }
                 }
             )
@@ -97,7 +135,11 @@ fun AppNavHost(
                     navController.popBackStack()
                 },
                 onEditRecipe = { id ->
-                    navController.navigate(Screen.RecipeEdit.createRoute(id))
+                    if (detailViewModel.uiState.value.permissions.canEditRecipe) {
+                        navController.navigate(Screen.RecipeEdit.createRoute(id))
+                    } else {
+                        detailViewModel.onUnauthorizedEditAttempt()
+                    }
                 },
                 onRecipeDeleted = {
                     navController.popBackStack()
@@ -194,6 +236,16 @@ fun AppNavHost(
                         ?.set("captured_photo_path", photoPath)
                     navController.popBackStack()
                 },
+                onNavigateBack = {
+                    navController.popBackStack()
+                }
+            )
+        }
+
+        composable(Screen.Contact.route) {
+            val contactViewModel: ContactViewModel = hiltViewModel()
+            ContactScreen(
+                viewModel = contactViewModel,
                 onNavigateBack = {
                     navController.popBackStack()
                 }

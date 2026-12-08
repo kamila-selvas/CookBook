@@ -25,4 +25,20 @@ class StartCookingTimerUseCase @Inject constructor(
             }
         }
     }
+
+    fun fromDurationSeconds(
+        totalSeconds: Long,
+        triggerHapticAtZero: Boolean = true
+    ): Flow<Long> = flow {
+        var current = totalSeconds.coerceAtLeast(0L)
+        emit(current)
+        while (current > 0L) {
+            delay(1000L)
+            current--
+            emit(current)
+            if (current == 0L && triggerHapticAtZero) {
+                performHapticUseCase(HapticEffect.TIMER_DONE)
+            }
+        }
+    }
 }

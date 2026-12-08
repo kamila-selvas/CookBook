@@ -3,9 +3,13 @@ package com.example.cookbook.ui.recipes
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.cookbook.data.api.ApiException
 import com.example.cookbook.domain.model.Recipe
+import com.example.cookbook.domain.model.RecipeDurationUtils
+import com.example.cookbook.domain.model.RecipeDurationValidation
 import com.example.cookbook.domain.usecase.CreateRecipeUseCase
 import com.example.cookbook.domain.usecase.GetRecipeByIdUseCase
+import com.example.cookbook.domain.usecase.GetUserPermissionsUseCase
 import com.example.cookbook.domain.usecase.UpdateRecipeUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,12 +27,17 @@ data class RecipeFormUiState(
     val instrucciones: String = "",
     val categoria: String = "",
     val imagenUrl: String = "",
-    val tiempoPreparacion: String = "",
+    val horas: String = "",
+    val minutos: String = "",
+    val segundos: String = "",
     val porciones: String = "",
     val esFavorita: Boolean = false,
+    val loadedRecipeUsuarioId: Int? = null,
     val isLoadingRecipe: Boolean = false,
     val isSaving: Boolean = false,
     val isSuccess: Boolean = false,
+    val isAuthorized: Boolean = true,
+    val unauthorizedMessage: String? = null,
     val errorMessage: String? = null
 )
 
@@ -37,7 +46,8 @@ class RecipeFormViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val getRecipeByIdUseCase: GetRecipeByIdUseCase,
     private val createRecipeUseCase: CreateRecipeUseCase,
-    private val updateRecipeUseCase: UpdateRecipeUseCase
+    private val updateRecipeUseCase: UpdateRecipeUseCase,
+    private val getUserPermissionsUseCase: GetUserPermissionsUseCase? = null
 ) : ViewModel() {
 
     private val recipeId: Int? = savedStateHandle.get<Int>("recipeId")?.takeIf { it > 0 }
@@ -48,6 +58,16 @@ class RecipeFormViewModel @Inject constructor(
     init {
         if (recipeId != null && recipeId > 0) {
             loadExistingRecipe(recipeId)
+        } else {
+            val canCreate = getUserPermissionsUseCase?.canCreateRecipe() ?: true
+            if (!canCreate) {
+                _uiState.update {
+                    it.copy(
+                        isAuthorized = false,
+                        unauthorizedMessage = "No tienes permisos para crear recetas. Inicia sesión nuevamente."
+                    )
+                }
+            }
         }
     }
 
@@ -57,6 +77,23 @@ class RecipeFormViewModel @Inject constructor(
             val result = getRecipeByIdUseCase(id)
             result.fold(
                 onSuccess = { recipe ->
+                    val canEdit = getUserPermissionsUseCase?.canEditRecipe(recipe) ?: true
+                    if (!canEdit) {
+                        val deniedMessage = getUserPermissionsUseCase?.unauthorizedModifyMessage(recipe, "editar")
+                            ?: "No tienes permisos para editar esta receta."
+                        _uiState.update { current ->
+                            current.copy(
+                                isLoadingRecipe = false,
+                                loadedRecipeUsuarioId = recipe.usuarioId,
+                                isAuthorized = false,
+                                unauthorizedMessage = deniedMessage,
+                                errorMessage = null
+                            )
+                        }
+                        return@fold
+                    }
+                    val totalSeconds = recipe.effectiveDurationSeconds()
+                    val parts = totalSeconds?.let { RecipeDurationUtils.fromTotalSeconds(it) }
                     _uiState.update { current ->
                         current.copy(
                             isLoadingRecipe = false,
@@ -66,18 +103,26 @@ class RecipeFormViewModel @Inject constructor(
                             instrucciones = recipe.instrucciones,
                             categoria = recipe.categoria ?: "",
                             imagenUrl = recipe.imagenUrl ?: "",
-                            tiempoPreparacion = recipe.tiempoPreparacion?.toString() ?: "",
+                            horas = parts?.hours?.toString() ?: "",
+                            minutos = parts?.minutes?.toString() ?: "",
+                            segundos = parts?.seconds?.toString() ?: "",
                             porciones = recipe.porciones?.toString() ?: "",
                             esFavorita = recipe.esFavorita,
+                            loadedRecipeUsuarioId = recipe.usuarioId,
+                            isAuthorized = true,
+                            unauthorizedMessage = null,
                             errorMessage = null
                         )
                     }
                 },
                 onFailure = { error ->
+                    val isForbidden = error is ApiException && error.statusCode == 403
                     _uiState.update {
                         it.copy(
                             isLoadingRecipe = false,
-                            errorMessage = error.message ?: "No se pudo cargar la receta para editar."
+                            isAuthorized = if (isForbidden) false else it.isAuthorized,
+                            unauthorizedMessage = if (isForbidden) error.message else it.unauthorizedMessage,
+                            errorMessage = if (isForbidden) null else (error.message ?: "No se pudo cargar la receta para editar.")
                         )
                     }
                 }
@@ -109,9 +154,21 @@ class RecipeFormViewModel @Inject constructor(
         _uiState.update { it.copy(imagenUrl = value, errorMessage = null) }
     }
 
-    fun onTiempoChange(value: String) {
-        if (value.isEmpty() || value.all { it.isDigit() }) {
-            _uiState.update { it.copy(tiempoPreparacion = value, errorMessage = null) }
+    fun onHorasChange(value: String) {
+        if (value.length <= 3 && (value.isEmpty() || value.all { it.isDigit() })) {
+            _uiState.update { it.copy(horas = value, errorMessage = null) }
+        }
+    }
+
+    fun onMinutosChange(value: String) {
+        if (value.length <= 3 && (value.isEmpty() || value.all { it.isDigit() })) {
+            _uiState.update { it.copy(minutos = value, errorMessage = null) }
+        }
+    }
+
+    fun onSegundosChange(value: String) {
+        if (value.length <= 3 && (value.isEmpty() || value.all { it.isDigit() })) {
+            _uiState.update { it.copy(segundos = value, errorMessage = null) }
         }
     }
 
@@ -127,6 +184,49 @@ class RecipeFormViewModel @Inject constructor(
 
     fun saveRecipe() {
         val state = _uiState.value
+        if (!state.isAuthorized) {
+            _uiState.update {
+                it.copy(errorMessage = state.unauthorizedMessage ?: "No tienes permisos para realizar esta acción.")
+            }
+            return
+        }
+        if (recipeId != null && recipeId > 0) {
+            if (state.isLoadingRecipe) {
+                _uiState.update { it.copy(errorMessage = "Espera a que la receta termine de cargar.") }
+                return
+            }
+            if (getUserPermissionsUseCase != null) {
+                val targetSnapshot = Recipe(
+                    id = recipeId,
+                    nombre = state.nombre,
+                    ingredientes = state.ingredientes,
+                    instrucciones = state.instrucciones,
+                    usuarioId = state.loadedRecipeUsuarioId
+                )
+                if (!getUserPermissionsUseCase.canEditRecipe(targetSnapshot)) {
+                    val deniedMessage = getUserPermissionsUseCase.unauthorizedModifyMessage(targetSnapshot, "editar")
+                    _uiState.update {
+                        it.copy(
+                            isAuthorized = false,
+                            unauthorizedMessage = deniedMessage,
+                            errorMessage = deniedMessage
+                        )
+                    }
+                    return
+                }
+            }
+        } else if (getUserPermissionsUseCase != null && !getUserPermissionsUseCase.canCreateRecipe()) {
+            val deniedMessage = "No tienes permisos para crear recetas. Inicia sesión nuevamente."
+            _uiState.update {
+                it.copy(
+                    isAuthorized = false,
+                    unauthorizedMessage = deniedMessage,
+                    errorMessage = deniedMessage
+                )
+            }
+            return
+        }
+
         val nombre = state.nombre.trim()
         val ingredientes = state.ingredientes.trim()
         val instrucciones = state.instrucciones.trim()
@@ -144,7 +244,20 @@ class RecipeFormViewModel @Inject constructor(
             return
         }
 
-        val tiempo = state.tiempoPreparacion.toIntOrNull()
+        val durationValidation = RecipeDurationUtils.validateAndComputeTotalSeconds(
+            hoursText = state.horas,
+            minutesText = state.minutos,
+            secondsText = state.segundos
+        )
+        val totalSeconds = when (durationValidation) {
+            is RecipeDurationValidation.Invalid -> {
+                _uiState.update { it.copy(errorMessage = durationValidation.message) }
+                return
+            }
+            is RecipeDurationValidation.Valid -> durationValidation.totalSeconds
+        }
+
+        val tiempoMinutosBackend = RecipeDurationUtils.toBackendMinutes(totalSeconds)
         val porciones = state.porciones.toIntOrNull()
 
         val recipeToSave = Recipe(
@@ -155,9 +268,11 @@ class RecipeFormViewModel @Inject constructor(
             instrucciones = instrucciones,
             categoria = state.categoria.trim().ifBlank { null },
             imagenUrl = state.imagenUrl.trim().ifBlank { null },
-            tiempoPreparacion = tiempo,
+            tiempoPreparacion = tiempoMinutosBackend,
+            duracionSegundos = totalSeconds,
             porciones = porciones,
-            esFavorita = state.esFavorita
+            esFavorita = state.esFavorita,
+            usuarioId = if (recipeId != null && recipeId > 0) state.loadedRecipeUsuarioId else getUserPermissionsUseCase?.getCurrentUserId()
         )
 
         viewModelScope.launch {

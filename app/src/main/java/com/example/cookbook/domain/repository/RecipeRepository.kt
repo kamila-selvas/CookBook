@@ -19,6 +19,8 @@ interface RecipeRepository {
 
     suspend fun updateRecipe(id: Int, recipe: Recipe): Result<Recipe>
 
+    suspend fun markFavorite(id: Int, isFavorite: Boolean): Result<Recipe>
+
     suspend fun deleteRecipe(id: Int): Result<Unit>
 
     suspend fun clearLocalData()

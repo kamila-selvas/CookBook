@@ -1,6 +1,7 @@
 package com.example.cookbook.domain.repository
 
 import com.example.cookbook.domain.model.UserSession
+import kotlinx.coroutines.flow.Flow
 
 interface AuthRepository {
     suspend fun register(nombre: String, correo: String, password: String): Result<String>
@@ -12,4 +13,6 @@ interface AuthRepository {
     fun isLoggedIn(): Boolean
 
     fun getSession(): UserSession?
+
+    fun observeSessionExpired(): Flow<Unit>
 }

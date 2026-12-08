@@ -1,5 +1,7 @@
 package com.example.cookbook.di
 
+import android.os.Build
+import com.example.cookbook.BuildConfig
 import com.example.cookbook.data.api.AuthApiService
 import com.example.cookbook.data.api.AuthInterceptor
 import com.example.cookbook.data.api.RecipeApiService
@@ -18,7 +20,31 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
 
-    private const val BASE_URL = "http://54.146.216.114:8000/"
+    internal fun resolveBaseUrl(): String {
+        return if (BuildConfig.DEBUG && isEmulator()) {
+            BuildConfig.EMULATOR_API_BASE_URL
+        } else {
+            BuildConfig.API_BASE_URL
+        }
+    }
+
+    private fun isEmulator(): Boolean {
+        return (Build.BRAND.startsWith("generic") && Build.DEVICE.startsWith("generic")) ||
+            Build.FINGERPRINT.startsWith("generic") ||
+            Build.FINGERPRINT.startsWith("unknown") ||
+            Build.FINGERPRINT.contains("emulator", ignoreCase = true) ||
+            Build.FINGERPRINT.contains("sdk_gphone", ignoreCase = true) ||
+            Build.HARDWARE.contains("goldfish") ||
+            Build.HARDWARE.contains("ranchu") ||
+            Build.MODEL.contains("google_sdk") ||
+            Build.MODEL.contains("Emulator") ||
+            Build.MODEL.contains("Android SDK built for") ||
+            Build.MODEL.contains("sdk_gphone", ignoreCase = true) ||
+            Build.MANUFACTURER.contains("Genymotion") ||
+            Build.PRODUCT.contains("sdk") ||
+            Build.PRODUCT.contains("emulator") ||
+            Build.DEVICE.startsWith("emu")
+    }
 
     @Provides
     @Singleton
@@ -48,7 +74,7 @@ object NetworkModule {
     @Singleton
     fun provideRetrofit(okHttpClient: OkHttpClient): Retrofit {
         return Retrofit.Builder()
-            .baseUrl(BASE_URL)
+            .baseUrl(resolveBaseUrl())
             .client(okHttpClient)
             .addConverterFactory(GsonConverterFactory.create())
             .build()

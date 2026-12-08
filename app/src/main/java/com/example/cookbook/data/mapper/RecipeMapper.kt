@@ -4,8 +4,9 @@ import com.example.cookbook.data.dto.RecipeDto
 import com.example.cookbook.data.dto.RecipeRequestDto
 import com.example.cookbook.data.local.RecipeEntity
 import com.example.cookbook.domain.model.Recipe
+import com.example.cookbook.domain.model.RecipeDurationUtils
 
-fun RecipeDto.toDomain(): Recipe {
+fun RecipeDto.toDomain(duracionSegundos: Long? = null): Recipe {
     return Recipe(
         id = id,
         nombre = nombre,
@@ -15,8 +16,10 @@ fun RecipeDto.toDomain(): Recipe {
         categoria = categoria,
         imagenUrl = imagenUrl,
         tiempoPreparacion = tiempoPreparacion,
+        duracionSegundos = duracionSegundos,
         porciones = porciones,
-        esFavorita = esFavorita
+        esFavorita = esFavorita,
+        usuarioId = usuarioId
     )
 }
 
@@ -24,7 +27,7 @@ fun List<RecipeDto>.toDomain(): List<Recipe> {
     return map { it.toDomain() }
 }
 
-fun RecipeDto.toEntity(): RecipeEntity {
+fun RecipeDto.toEntity(duracionSegundos: Long? = null): RecipeEntity {
     return RecipeEntity(
         id = id,
         nombre = nombre,
@@ -34,8 +37,10 @@ fun RecipeDto.toEntity(): RecipeEntity {
         categoria = categoria,
         imagenUrl = imagenUrl,
         tiempoPreparacion = tiempoPreparacion,
+        duracionSegundos = duracionSegundos,
         porciones = porciones,
-        esFavorita = esFavorita
+        esFavorita = esFavorita,
+        usuarioId = usuarioId
     )
 }
 
@@ -53,8 +58,10 @@ fun RecipeEntity.toDomain(): Recipe {
         categoria = categoria,
         imagenUrl = imagenUrl,
         tiempoPreparacion = tiempoPreparacion,
+        duracionSegundos = duracionSegundos,
         porciones = porciones,
-        esFavorita = esFavorita
+        esFavorita = esFavorita,
+        usuarioId = usuarioId
     )
 }
 
@@ -72,12 +79,16 @@ fun Recipe.toEntity(): RecipeEntity {
         categoria = categoria,
         imagenUrl = imagenUrl,
         tiempoPreparacion = tiempoPreparacion,
+        duracionSegundos = duracionSegundos,
         porciones = porciones,
-        esFavorita = esFavorita
+        esFavorita = esFavorita,
+        usuarioId = usuarioId
     )
 }
 
 fun Recipe.toRequestDto(): RecipeRequestDto {
+    val resolvedMinutes = duracionSegundos?.let { RecipeDurationUtils.toBackendMinutes(it) }
+        ?: tiempoPreparacion
     return RecipeRequestDto(
         nombre = nombre.trim(),
         descripcion = descripcion?.trim(),
@@ -85,7 +96,7 @@ fun Recipe.toRequestDto(): RecipeRequestDto {
         instrucciones = instrucciones.trim(),
         categoria = categoria?.trim(),
         imagenUrl = imagenUrl?.trim(),
-        tiempoPreparacion = tiempoPreparacion,
+        tiempoPreparacion = resolvedMinutes,
         porciones = porciones,
         esFavorita = esFavorita
     )

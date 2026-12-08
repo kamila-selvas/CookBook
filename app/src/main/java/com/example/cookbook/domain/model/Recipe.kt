@@ -9,6 +9,16 @@ data class Recipe(
     val categoria: String? = null,
     val imagenUrl: String? = null,
     val tiempoPreparacion: Int? = null,
+    val duracionSegundos: Long? = null,
     val porciones: Int? = null,
-    val esFavorita: Boolean = false
-)
+    val esFavorita: Boolean = false,
+    val usuarioId: Int? = null
+) {
+    fun effectiveDurationSeconds(): Long? {
+        return when {
+            duracionSegundos != null -> duracionSegundos.coerceAtLeast(0L)
+            tiempoPreparacion != null -> (tiempoPreparacion.toLong() * 60L).coerceAtLeast(0L)
+            else -> null
+        }
+    }
+}

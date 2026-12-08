@@ -21,6 +21,11 @@ class FakeRecipeRepository : RecipeRepository {
             _recipesFlow.value = value
         }
 
+    var favoriteErrorToThrow: Throwable? = null
+    var updateErrorToThrow: Throwable? = null
+    var markFavoriteCallCount: Int = 0
+    var updateRecipeCallCount: Int = 0
+
     override fun observeRecipes(): Flow<List<Recipe>> = _recipesFlow.asStateFlow()
 
     override fun observeRecipeById(id: Int): Flow<Recipe?> {
@@ -55,8 +60,20 @@ class FakeRecipeRepository : RecipeRepository {
     }
 
     override suspend fun updateRecipe(id: Int, recipe: Recipe): Result<Recipe> {
+        updateRecipeCallCount++
+        updateErrorToThrow?.let { return Result.failure(it) }
         _recipesFlow.value = _recipesFlow.value.map { if (it.id == id) recipe else it }
         return Result.success(recipe)
+    }
+
+    override suspend fun markFavorite(id: Int, isFavorite: Boolean): Result<Recipe> {
+        markFavoriteCallCount++
+        favoriteErrorToThrow?.let { return Result.failure(it) }
+        val existing = _recipesFlow.value.find { it.id == id }
+            ?: return Result.failure(Exception("Receta no encontrada"))
+        val updated = existing.copy(esFavorita = isFavorite)
+        _recipesFlow.value = _recipesFlow.value.map { if (it.id == id) updated else it }
+        return Result.success(updated)
     }
 
     override suspend fun deleteRecipe(id: Int): Result<Unit> {

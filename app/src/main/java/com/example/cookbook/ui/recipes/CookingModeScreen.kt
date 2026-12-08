@@ -1,5 +1,11 @@
 package com.example.cookbook.ui.recipes
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
@@ -40,18 +49,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.cookbook.domain.model.RecipeDurationUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,6 +74,21 @@ fun CookingModeScreen(
     onNavigateBack: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshAlarmCapability()
+        onPauseOrDispose { }
+    }
+
+    val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
 
     Scaffold(
         topBar = {
@@ -188,7 +217,155 @@ fun CookingModeScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    // Paso actual de la receta (para guiar y mostrar en la notificación)
+                    if (uiState.steps.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Paso ${uiState.currentStepIndex + 1} de ${uiState.steps.size}",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    )
+                                    if (uiState.steps.size > 1) {
+                                        Row {
+                                            IconButton(
+                                                onClick = viewModel::previousStep,
+                                                enabled = uiState.currentStepIndex > 0,
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                                    contentDescription = "Paso anterior"
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = viewModel::nextStep,
+                                                enabled = uiState.currentStepIndex + 1 < uiState.steps.size,
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                    contentDescription = "Paso siguiente"
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = uiState.currentStepText,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Aviso discreto si el permiso de alarma exacta aún no está activo en Android 12+
+                    if (!uiState.canScheduleExactAlarms && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Alarm,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Para alarmas exactas en segundo plano, activa 'Alarmas y recordatorios'.",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        runCatching {
+                                            val settingsIntent = Intent(
+                                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                                Uri.parse("package:${context.packageName}")
+                                            )
+                                            context.startActivity(settingsIntent)
+                                        }
+                                    }
+                                ) {
+                                    Text("Configurar")
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+
+                    // Aviso discreto si notificaciones están desactivadas
+                    if (!notificationsGranted) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.NotificationsOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Notificaciones desactivadas: la alerta visual en segundo plano requiere activar notificaciones en Ajustes.",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
 
                     // Aviso discreto si la vibración no está disponible
                     if (!uiState.isVibrationAvailable) {
@@ -220,13 +397,11 @@ fun CookingModeScreen(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                     }
 
-                    // Display del temporizador
-                    val minutes = uiState.remainingSeconds / 60
-                    val seconds = uiState.remainingSeconds % 60
-                    val timeFormatted = String.format("%02d:%02d", minutes, seconds)
+                    // Display del temporizador (HH:MM:SS o MM:SS)
+                    val timeFormatted = RecipeDurationUtils.formatTimerDisplay(uiState.remainingSeconds)
 
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -234,7 +409,6 @@ fun CookingModeScreen(
                         colors = CardDefaults.cardColors(
                             containerColor = when {
                                 uiState.isFinished -> MaterialTheme.colorScheme.primaryContainer
-                                uiState.isRunning -> MaterialTheme.colorScheme.surface
                                 else -> MaterialTheme.colorScheme.surface
                             }
                         ),
@@ -275,6 +449,7 @@ fun CookingModeScreen(
                             Text(
                                 text = timeFormatted,
                                 style = MaterialTheme.typography.displayLarge.copy(
+                                    fontSize = if (timeFormatted.length > 5) 44.sp else 57.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = FontFamily.Monospace,
                                     color = if (uiState.isFinished) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
@@ -294,7 +469,7 @@ fun CookingModeScreen(
                                 )
                             )
 
-                            // Controles para ajustar minutos (solo si no está corriendo)
+                            // Controles para ajustar duración (solo si no está corriendo)
                             if (!uiState.isRunning && !uiState.isFinished) {
                                 Spacer(modifier = Modifier.height(20.dp))
                                 Row(
@@ -303,13 +478,13 @@ fun CookingModeScreen(
                                 ) {
                                     FilledTonalIconButton(
                                         onClick = viewModel::decrementMinutes,
-                                        enabled = uiState.initialMinutes > 1
+                                        enabled = uiState.initialDurationSeconds > 60L
                                     ) {
                                         Icon(Icons.Default.Remove, contentDescription = "Restar minuto")
                                     }
                                     Spacer(modifier = Modifier.width(16.dp))
                                     Text(
-                                        text = "${uiState.initialMinutes} min",
+                                        text = RecipeDurationUtils.formatReadable(uiState.initialDurationSeconds),
                                         style = MaterialTheme.typography.titleMedium.copy(
                                             fontWeight = FontWeight.Bold
                                         )
@@ -317,7 +492,7 @@ fun CookingModeScreen(
                                     Spacer(modifier = Modifier.width(16.dp))
                                     FilledTonalIconButton(
                                         onClick = viewModel::incrementMinutes,
-                                        enabled = uiState.initialMinutes < 180
+                                        enabled = uiState.initialDurationSeconds + 60L <= RecipeDurationUtils.MAX_COOKING_DURATION_SECONDS
                                     ) {
                                         Icon(Icons.Default.Add, contentDescription = "Sumar minuto")
                                     }

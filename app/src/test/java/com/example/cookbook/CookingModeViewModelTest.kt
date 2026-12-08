@@ -3,6 +3,8 @@ package com.example.cookbook
 import androidx.lifecycle.SavedStateHandle
 import com.example.cookbook.domain.model.HapticEffect
 import com.example.cookbook.domain.model.Recipe
+import com.example.cookbook.domain.repository.ActiveCookingTimer
+import com.example.cookbook.domain.repository.CookingAlarmRepository
 import com.example.cookbook.domain.usecase.GetRecipeByIdUseCase
 import com.example.cookbook.domain.usecase.IsHapticAvailableUseCase
 import com.example.cookbook.domain.usecase.PerformHapticUseCase
@@ -29,6 +31,7 @@ class CookingModeViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var fakeRecipeRepo: FakeRecipeRepository
     private lateinit var fakeHapticRepo: FakeHapticRepository
+    private lateinit var fakeAlarmRepo: FakeCookingAlarmRepository
 
     @Before
     fun setUp() {
@@ -45,6 +48,11 @@ class CookingModeViewModelTest {
             )
         }
         fakeHapticRepo = FakeHapticRepository(isAvailable = true)
+        fakeAlarmRepo = FakeCookingAlarmRepository(
+            onAlarmFired = {
+                fakeHapticRepo.performHaptic(HapticEffect.TIMER_DONE)
+            }
+        )
     }
 
     @After
@@ -67,7 +75,8 @@ class CookingModeViewModelTest {
             getRecipeByIdUseCase = getRecipeByIdUseCase,
             startCookingTimerUseCase = startCookingTimerUseCase,
             isHapticAvailableUseCase = isHapticAvailableUseCase,
-            performHapticUseCase = performHapticUseCase
+            performHapticUseCase = performHapticUseCase,
+            cookingAlarmRepository = fakeAlarmRepo
         )
     }
 
@@ -79,7 +88,7 @@ class CookingModeViewModelTest {
         val state = viewModel.uiState.value
         assertEquals("Risotto de Hongos", state.recipeName)
         assertEquals(25, state.initialMinutes)
-        assertEquals(25 * 60, state.remainingSeconds)
+        assertEquals(25 * 60L, state.remainingSeconds)
         assertFalse(state.isRunning)
         assertFalse(state.isFinished)
         assertTrue(state.isVibrationAvailable)
@@ -92,11 +101,11 @@ class CookingModeViewModelTest {
 
         viewModel.incrementMinutes()
         assertEquals(26, viewModel.uiState.value.initialMinutes)
-        assertEquals(26 * 60, viewModel.uiState.value.remainingSeconds)
+        assertEquals(26 * 60L, viewModel.uiState.value.remainingSeconds)
 
         viewModel.decrementMinutes()
         assertEquals(25, viewModel.uiState.value.initialMinutes)
-        assertEquals(25 * 60, viewModel.uiState.value.remainingSeconds)
+        assertEquals(25 * 60L, viewModel.uiState.value.remainingSeconds)
     }
 
     @Test
@@ -112,14 +121,14 @@ class CookingModeViewModelTest {
         // Avanzar 5 segundos en tiempo virtual
         advanceTimeBy(5000L)
         runCurrent()
-        assertEquals((25 * 60) - 5, viewModel.uiState.value.remainingSeconds)
+        assertEquals((25 * 60L) - 5L, viewModel.uiState.value.remainingSeconds)
 
         // Pausar
         viewModel.pauseTimer()
         runCurrent()
         assertFalse(viewModel.uiState.value.isRunning)
         val pausedSeconds = viewModel.uiState.value.remainingSeconds
-        assertEquals((25 * 60) - 5, pausedSeconds)
+        assertEquals((25 * 60L) - 5L, pausedSeconds)
 
         // El tiempo no debe avanzar mientras está pausado
         advanceTimeBy(3000L)
@@ -131,7 +140,7 @@ class CookingModeViewModelTest {
         runCurrent()
         assertFalse(viewModel.uiState.value.isRunning)
         assertFalse(viewModel.uiState.value.isFinished)
-        assertEquals(25 * 60, viewModel.uiState.value.remainingSeconds)
+        assertEquals(25 * 60L, viewModel.uiState.value.remainingSeconds)
     }
 
     @Test
@@ -144,7 +153,7 @@ class CookingModeViewModelTest {
             viewModel.decrementMinutes()
         }
         assertEquals(1, viewModel.uiState.value.initialMinutes)
-        assertEquals(60, viewModel.uiState.value.remainingSeconds)
+        assertEquals(60L, viewModel.uiState.value.remainingSeconds)
 
         fakeHapticRepo.clear()
 
@@ -157,7 +166,7 @@ class CookingModeViewModelTest {
         runCurrent()
 
         val state = viewModel.uiState.value
-        assertEquals(0, state.remainingSeconds)
+        assertEquals(0L, state.remainingSeconds)
         assertFalse(state.isRunning)
         assertTrue(state.isFinished)
 
@@ -171,5 +180,79 @@ class CookingModeViewModelTest {
         runCurrent()
 
         assertFalse(viewModel.uiState.value.isVibrationAvailable)
+    }
+}
+
+class FakeCookingAlarmRepository(
+    var exactAlarmsAllowed: Boolean = true,
+    private val onAlarmFired: (() -> Unit)? = null
+) : CookingAlarmRepository {
+
+    data class ScheduledCall(
+        val recipeId: Int,
+        val recipeName: String,
+        val stepLabel: String,
+        val durationSeconds: Long,
+        val alarmToken: Long
+    )
+
+    val scheduledCalls = mutableListOf<ScheduledCall>()
+    val cancelledRecipeIds = mutableListOf<Int>()
+    val firedCalls = mutableListOf<ScheduledCall>()
+    var stopRingingCount = 0
+
+    private val activeTimers = mutableMapOf<Int, ActiveCookingTimer>()
+    private val consumedTokens = mutableSetOf<Long>()
+
+    override fun canScheduleExactAlarms(): Boolean = exactAlarmsAllowed
+
+    override fun scheduleTimerAlarm(
+        recipeId: Int,
+        recipeName: String,
+        stepLabel: String,
+        durationSeconds: Long,
+        alarmToken: Long
+    ): Long {
+        val triggerAt = System.currentTimeMillis() + durationSeconds * 1000L
+        scheduledCalls.add(ScheduledCall(recipeId, recipeName, stepLabel, durationSeconds, alarmToken))
+        activeTimers[recipeId] = ActiveCookingTimer(
+            recipeId = recipeId,
+            recipeName = recipeName,
+            stepLabel = stepLabel,
+            alarmToken = alarmToken,
+            totalDurationSeconds = durationSeconds,
+            triggerAtEpochMillis = triggerAt
+        )
+        return triggerAt
+    }
+
+    override fun cancelTimerAlarm(recipeId: Int) {
+        cancelledRecipeIds.add(recipeId)
+        activeTimers.remove(recipeId)?.let { consumedTokens.add(it.alarmToken) }
+        stopRingingAlarm()
+    }
+
+    override fun getActiveTimer(recipeId: Int): ActiveCookingTimer? = activeTimers[recipeId]
+
+    override fun getAllActiveTimers(): List<ActiveCookingTimer> = activeTimers.values.toList()
+
+    override fun triggerAlarmIfNotFired(
+        recipeId: Int,
+        recipeName: String,
+        stepLabel: String,
+        alarmToken: Long
+    ): Boolean {
+        if (alarmToken <= 0L || consumedTokens.contains(alarmToken)) return false
+        val active = activeTimers[recipeId]
+        if (active != null && active.alarmToken != alarmToken) return false
+        consumedTokens.add(alarmToken)
+        activeTimers.remove(recipeId)
+        firedCalls.add(ScheduledCall(recipeId, recipeName, stepLabel, 0L, alarmToken))
+        onAlarmFired?.invoke()
+        return true
+    }
+
+    override fun stopRingingAlarm() {
+        stopRingingCount++
     }
 }

@@ -15,4 +15,5 @@ sealed class Screen(val route: String) {
         fun createRoute(recipeId: Int): String = "cooking_mode/$recipeId"
     }
     data object Camera : Screen("camera")
+    data object Contact : Screen("contact")
 }

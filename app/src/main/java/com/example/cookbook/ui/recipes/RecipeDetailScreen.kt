@@ -38,6 +38,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -58,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.cookbook.domain.model.RecipeDurationUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +73,22 @@ fun RecipeDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showDeleteDialog by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.favoriteErrorMessage) {
+        val message = uiState.favoriteErrorMessage
+        if (!message.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(message)
+            viewModel.clearFavoriteError()
+        }
+    }
+
+    LaunchedEffect(uiState.deleteErrorMessage) {
+        val message = uiState.deleteErrorMessage
+        if (!message.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     LifecycleResumeEffect(Unit) {
         viewModel.loadRecipe()
@@ -149,12 +168,14 @@ fun RecipeDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = viewModel::toggleFavorite) {
-                        Icon(
-                            imageVector = if (uiState.recipe?.esFavorita == true) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = if (uiState.recipe?.esFavorita == true) "Quitar de favoritos" else "Marcar como favorita",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                    if (uiState.recipe != null && uiState.permissions.canToggleFavorite) {
+                        IconButton(onClick = viewModel::toggleFavorite) {
+                            Icon(
+                                imageVector = if (uiState.recipe?.esFavorita == true) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = if (uiState.recipe?.esFavorita == true) "Quitar de favoritos" else "Marcar como favorita",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -162,6 +183,7 @@ fun RecipeDetailScreen(
                 )
             )
         },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         when {
@@ -396,7 +418,8 @@ fun RecipeDetailScreen(
                                 .padding(16.dp),
                             horizontalArrangement = Arrangement.SpaceAround
                         ) {
-                            if (recipe.tiempoPreparacion != null && recipe.tiempoPreparacion > 0) {
+                            val durationSeconds = recipe.effectiveDurationSeconds()
+                            if (durationSeconds != null && durationSeconds > 0L) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Default.AccessTime,
@@ -413,7 +436,7 @@ fun RecipeDetailScreen(
                                             )
                                         )
                                         Text(
-                                            text = "${recipe.tiempoPreparacion} min",
+                                            text = RecipeDurationUtils.formatReadable(durationSeconds),
                                             style = MaterialTheme.typography.bodyMedium.copy(
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -530,37 +553,56 @@ fun RecipeDetailScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        val canEdit = uiState.permissions.canEditRecipe
+                        val canDelete = uiState.permissions.canDeleteRecipe
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Button(
-                                onClick = { onEditRecipe(recipe.id) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary
-                                )
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Editar")
-                            }
+                        if (canEdit || canDelete) {
+                            Spacer(modifier = Modifier.height(12.dp))
 
-                            OutlinedButton(
-                                onClick = { showDeleteDialog = true },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Eliminar")
+                                if (canEdit) {
+                                    Button(
+                                        onClick = { onEditRecipe(recipe.id) },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondary
+                                        )
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Editar")
+                                    }
+                                }
+
+                                if (canDelete) {
+                                    OutlinedButton(
+                                        onClick = { showDeleteDialog = true },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            contentColor = MaterialTheme.colorScheme.error
+                                        )
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Eliminar")
+                                    }
+                                }
                             }
+                        } else if (uiState.authorizationNotice != null) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = uiState.authorizationNotice ?: "",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }

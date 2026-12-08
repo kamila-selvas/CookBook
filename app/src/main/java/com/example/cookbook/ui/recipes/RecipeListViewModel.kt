@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.cookbook.domain.model.HapticEffect
 import com.example.cookbook.domain.model.Recipe
 import com.example.cookbook.domain.model.ResourceResult
+import com.example.cookbook.domain.model.UserPermissions
 import com.example.cookbook.domain.usecase.GetRandomRecipeUseCase
+import com.example.cookbook.domain.usecase.GetUserPermissionsUseCase
 import com.example.cookbook.domain.usecase.LogoutUseCase
 import com.example.cookbook.domain.usecase.ObserveRecipesUseCase
 import com.example.cookbook.domain.usecase.ObserveShakeUseCase
@@ -37,7 +39,8 @@ data class RecipeListUiState(
     val errorMessage: String? = null,
     val isOfflineWarning: Boolean = false,
     val isShakeAvailable: Boolean = true,
-    val randomRecipeMessage: String? = null
+    val randomRecipeMessage: String? = null,
+    val permissions: UserPermissions = UserPermissions.fromRole(null)
 )
 
 @HiltViewModel
@@ -47,13 +50,15 @@ class RecipeListViewModel @Inject constructor(
     private val logoutUseCase: LogoutUseCase,
     private val getRandomRecipeUseCase: GetRandomRecipeUseCase,
     private val observeShakeUseCase: ObserveShakeUseCase,
-    private val performHapticUseCase: PerformHapticUseCase
+    private val performHapticUseCase: PerformHapticUseCase,
+    private val getUserPermissionsUseCase: GetUserPermissionsUseCase? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
         RecipeListUiState(
             isLoading = true,
-            isShakeAvailable = observeShakeUseCase.isAvailable
+            isShakeAvailable = observeShakeUseCase.isAvailable,
+            permissions = getUserPermissionsUseCase?.invoke() ?: UserPermissions.fromRole(null)
         )
     )
     val uiState: StateFlow<RecipeListUiState> = _uiState.asStateFlow()
@@ -113,6 +118,9 @@ class RecipeListViewModel @Inject constructor(
     }
 
     fun refreshRecipes(isManual: Boolean = true) {
+        _uiState.update {
+            it.copy(permissions = getUserPermissionsUseCase?.invoke() ?: UserPermissions.fromRole(null))
+        }
         viewModelScope.launch {
             val hasData = _uiState.value.recipes.isNotEmpty()
             if (hasData || isManual) {
@@ -154,16 +162,19 @@ class RecipeListViewModel @Inject constructor(
                 }
 
                 is ResourceResult.ServerError -> {
-                    _uiState.update { current ->
-                        if (current.recipes.isNotEmpty()) {
-                            current.copy(
+                    val hasCached = _uiState.value.recipes.isNotEmpty()
+                    if (hasCached) {
+                        _uiState.update {
+                            it.copy(
                                 isLoading = false,
                                 isRefreshing = false,
-                                errorMessage = null,
-                                isOfflineWarning = true
+                                isOfflineWarning = false
                             )
-                        } else {
-                            current.copy(
+                        }
+                        _eventChannel.send(RecipeListEvent.ShowMessage(result.message))
+                    } else {
+                        _uiState.update {
+                            it.copy(
                                 isLoading = false,
                                 isRefreshing = false,
                                 errorMessage = result.message,
@@ -184,16 +195,19 @@ class RecipeListViewModel @Inject constructor(
                 }
 
                 is ResourceResult.UnknownError -> {
-                    _uiState.update { current ->
-                        if (current.recipes.isNotEmpty()) {
-                            current.copy(
+                    val hasCached = _uiState.value.recipes.isNotEmpty()
+                    if (hasCached) {
+                        _uiState.update {
+                            it.copy(
                                 isLoading = false,
                                 isRefreshing = false,
-                                errorMessage = null,
-                                isOfflineWarning = true
+                                isOfflineWarning = false
                             )
-                        } else {
-                            current.copy(
+                        }
+                        _eventChannel.send(RecipeListEvent.ShowMessage(result.message))
+                    } else {
+                        _uiState.update {
+                            it.copy(
                                 isLoading = false,
                                 isRefreshing = false,
                                 errorMessage = result.message,

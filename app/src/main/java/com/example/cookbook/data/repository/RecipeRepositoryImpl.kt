@@ -1,6 +1,9 @@
 package com.example.cookbook.data.repository
 
+import com.example.cookbook.data.api.ApiException
+import com.example.cookbook.data.api.NetworkErrorMapper
 import com.example.cookbook.data.api.RecipeApiService
+import com.example.cookbook.data.dto.FavoriteRecipeRequestDto
 import com.example.cookbook.data.local.RecipeDao
 import com.example.cookbook.data.mapper.entitiesToDomain
 import com.example.cookbook.data.mapper.toDomain
@@ -14,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import retrofit2.HttpException
 import java.io.IOException
+import java.net.SocketTimeoutException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -38,7 +42,12 @@ class RecipeRepositoryImpl @Inject constructor(
     override suspend fun refresh(): ResourceResult<Unit> {
         return try {
             val remoteDtos = recipeApiService.getRecipes()
-            val remoteEntities = remoteDtos.toEntities()
+            val existingById = recipeDao.getAll().associateBy { it.id }
+            val remoteEntities = remoteDtos.map { dto ->
+                val existing = existingById[dto.id]
+                val preservedDuration = preserveLocalDurationIfMatching(existing, dto.tiempoPreparacion)
+                dto.toEntity(duracionSegundos = preservedDuration)
+            }
 
             recipeDao.upsertAll(remoteEntities)
 
@@ -50,15 +59,22 @@ class RecipeRepositoryImpl @Inject constructor(
             }
 
             ResourceResult.Success(Unit)
+        } catch (e: SocketTimeoutException) {
+            ResourceResult.NetworkError("Tiempo de espera agotado al conectar. Mostrando recetas guardadas localmente.")
         } catch (e: IOException) {
             ResourceResult.NetworkError("Sin conexión a internet. Mostrando recetas guardadas localmente.")
         } catch (e: HttpException) {
             when (e.code()) {
                 401 -> ResourceResult.Unauthorized
-                else -> ResourceResult.ServerError(e.code(), parseHttpError(e))
+                else -> ResourceResult.ServerError(
+                    e.code(),
+                    NetworkErrorMapper.mapThrowable(e, NetworkErrorMapper.Context.RECIPE_GENERAL).message
+                )
             }
         } catch (e: Exception) {
-            ResourceResult.UnknownError(e.message ?: "Error desconocido al actualizar recetas.")
+            ResourceResult.UnknownError(
+                NetworkErrorMapper.mapThrowable(e, NetworkErrorMapper.Context.RECIPE_GENERAL).message
+            )
         }
     }
 
@@ -71,20 +87,20 @@ class RecipeRepositoryImpl @Inject constructor(
     override suspend fun getRecipeById(id: Int): Result<Recipe> {
         return try {
             val remoteDto = recipeApiService.getRecipeById(id)
-            val entity = remoteDto.toEntity()
+            val existing = recipeDao.getById(id)
+            val preservedDuration = preserveLocalDurationIfMatching(existing, remoteDto.tiempoPreparacion)
+            val entity = remoteDto.toEntity(duracionSegundos = preservedDuration)
             recipeDao.upsert(entity)
             Result.success(entity.toDomain())
         } catch (e: Exception) {
+            if (e is HttpException && (e.code() == 401 || e.code() == 403)) {
+                return Result.failure(NetworkErrorMapper.mapThrowable(e, NetworkErrorMapper.Context.RECIPE_GENERAL))
+            }
             val local = recipeDao.getById(id)
             if (local != null) {
                 Result.success(local.toDomain())
             } else {
-                val errorMsg = when (e) {
-                    is IOException -> "Sin conexión a internet y no hay copia local de esta receta."
-                    is HttpException -> parseHttpError(e)
-                    else -> e.message ?: "Error al cargar la receta."
-                }
-                Result.failure(Exception(errorMsg))
+                Result.failure(NetworkErrorMapper.mapThrowable(e, NetworkErrorMapper.Context.RECIPE_GENERAL))
             }
         }
     }
@@ -92,30 +108,42 @@ class RecipeRepositoryImpl @Inject constructor(
     override suspend fun createRecipe(recipe: Recipe): Result<Recipe> {
         return try {
             val responseDto = recipeApiService.createRecipe(recipe.toRequestDto())
-            val savedEntity = responseDto.toEntity()
+            val savedEntity = responseDto.toEntity(duracionSegundos = recipe.duracionSegundos)
             recipeDao.upsert(savedEntity)
             Result.success(savedEntity.toDomain())
-        } catch (e: HttpException) {
-            Result.failure(Exception(parseHttpError(e)))
-        } catch (e: IOException) {
-            Result.failure(Exception("Error de red. No se pudo guardar la receta en el servidor."))
         } catch (e: Exception) {
-            Result.failure(Exception(e.message ?: "Error inesperado al crear la receta."))
+            Result.failure(NetworkErrorMapper.mapThrowable(e, NetworkErrorMapper.Context.RECIPE_GENERAL))
         }
     }
 
     override suspend fun updateRecipe(id: Int, recipe: Recipe): Result<Recipe> {
         return try {
             val responseDto = recipeApiService.updateRecipe(id, recipe.toRequestDto())
-            val updatedEntity = responseDto.toEntity()
+            val updatedEntity = responseDto.toEntity(duracionSegundos = recipe.duracionSegundos)
             recipeDao.upsert(updatedEntity)
             Result.success(updatedEntity.toDomain())
-        } catch (e: HttpException) {
-            Result.failure(Exception(parseHttpError(e)))
-        } catch (e: IOException) {
-            Result.failure(Exception("Error de red. No se pudo actualizar la receta en el servidor."))
         } catch (e: Exception) {
-            Result.failure(Exception(e.message ?: "Error inesperado al actualizar la receta."))
+            Result.failure(NetworkErrorMapper.mapThrowable(e, NetworkErrorMapper.Context.RECIPE_GENERAL))
+        }
+    }
+
+    override suspend fun markFavorite(id: Int, isFavorite: Boolean): Result<Recipe> {
+        return try {
+            val responseDto = recipeApiService.markFavorite(
+                recipeId = id,
+                request = FavoriteRecipeRequestDto(esFavorita = isFavorite)
+            )
+            val resolvedFavorite = responseDto.esFavorita ?: isFavorite
+            val existingLocal = recipeDao.getById(id)
+            val updatedEntity = if (existingLocal != null) {
+                existingLocal.copy(esFavorita = resolvedFavorite)
+            } else {
+                recipeApiService.getRecipeById(id).toEntity().copy(esFavorita = resolvedFavorite)
+            }
+            recipeDao.upsert(updatedEntity)
+            Result.success(updatedEntity.toDomain())
+        } catch (e: Exception) {
+            Result.failure(NetworkErrorMapper.mapThrowable(e, NetworkErrorMapper.Context.RECIPE_FAVORITE))
         }
     }
 
@@ -126,14 +154,20 @@ class RecipeRepositoryImpl @Inject constructor(
                 recipeDao.deleteById(id)
                 Result.success(Unit)
             } else {
-                Result.failure(Exception("No se pudo eliminar la receta (Código ${response.code()})"))
+                val rawBody = try {
+                    response.errorBody()?.string()
+                } catch (_: Exception) {
+                    null
+                }
+                val message = NetworkErrorMapper.parseHttpError(
+                    code = response.code(),
+                    errorBody = rawBody,
+                    context = NetworkErrorMapper.Context.RECIPE_GENERAL
+                )
+                Result.failure(ApiException(statusCode = response.code(), message = message))
             }
-        } catch (e: HttpException) {
-            Result.failure(Exception(parseHttpError(e)))
-        } catch (e: IOException) {
-            Result.failure(Exception("Error de red. No se pudo eliminar la receta del servidor."))
         } catch (e: Exception) {
-            Result.failure(Exception(e.message ?: "Error inesperado al eliminar la receta."))
+            Result.failure(NetworkErrorMapper.mapThrowable(e, NetworkErrorMapper.Context.RECIPE_GENERAL))
         }
     }
 
@@ -141,26 +175,15 @@ class RecipeRepositoryImpl @Inject constructor(
         recipeDao.clear()
     }
 
-    private fun parseHttpError(e: HttpException): String {
-        return try {
-            val errorBody = e.response()?.errorBody()?.string()
-            if (!errorBody.isNullOrBlank() && errorBody.contains("detail")) {
-                val detailPattern = """"detail"\s*:\s*"([^"]+)"""".toRegex()
-                val match = detailPattern.find(errorBody)
-                if (match != null) {
-                    return match.groupValues[1]
-                }
-            }
-            when (e.code()) {
-                401 -> "Sesión expirada o no autorizada. Por favor vuelve a iniciar sesión."
-                403 -> "No tienes permisos para realizar esta acción."
-                404 -> "Receta no encontrada."
-                422 -> "Datos de receta inválidos."
-                500 -> "Error en el servidor de recetas."
-                else -> "Error en la petición de recetas (Código ${e.code()})"
-            }
-        } catch (_: Exception) {
-            "Error de comunicación con el servidor (Código ${e.code()})"
+    private fun preserveLocalDurationIfMatching(
+        existing: com.example.cookbook.data.local.RecipeEntity?,
+        remoteMinutes: Int?
+    ): Long? {
+        if (existing?.duracionSegundos == null) return null
+        return if (existing.tiempoPreparacion == remoteMinutes) {
+            existing.duracionSegundos
+        } else {
+            null
         }
     }
 }

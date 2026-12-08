@@ -30,9 +30,15 @@ data class RecipeEntity(
     @ColumnInfo(name = "tiempo_preparacion")
     val tiempoPreparacion: Int? = null,
 
+    @ColumnInfo(name = "duracion_segundos")
+    val duracionSegundos: Long? = null,
+
     @ColumnInfo(name = "porciones")
     val porciones: Int? = null,
 
     @ColumnInfo(name = "es_favorita")
-    val esFavorita: Boolean = false
+    val esFavorita: Boolean = false,
+
+    @ColumnInfo(name = "usuario_id")
+    val usuarioId: Int? = null
 )

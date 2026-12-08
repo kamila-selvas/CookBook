@@ -38,12 +38,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.cookbook.domain.model.Recipe
+import com.example.cookbook.domain.model.RecipeDurationUtils
 
 @Composable
 fun RecipeCard(
     recipe: Recipe,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isOwnedByCurrentUser: Boolean = false
 ) {
     Card(
         modifier = modifier
@@ -119,15 +121,44 @@ fun RecipeCard(
                     .fillMaxWidth()
                     .padding(16.dp)
             ) {
-                if (!recipe.categoria.isNullOrBlank()) {
-                    Text(
-                        text = recipe.categoria.uppercase(),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.secondary,
-                            letterSpacing = 1.sp
-                        )
-                    )
+                if (isOwnedByCurrentUser || !recipe.categoria.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!recipe.categoria.isNullOrBlank()) {
+                            Text(
+                                text = recipe.categoria.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    letterSpacing = 1.sp
+                                )
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
+
+                        if (isOwnedByCurrentUser) {
+                            Box(
+                                modifier = Modifier
+                                    .background(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "Tu receta",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                )
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                 }
 
@@ -160,7 +191,8 @@ fun RecipeCard(
                     horizontalArrangement = Arrangement.Start,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (recipe.tiempoPreparacion != null && recipe.tiempoPreparacion > 0) {
+                    val durationSeconds = recipe.effectiveDurationSeconds()
+                    if (durationSeconds != null && durationSeconds > 0L) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.AccessTime,
@@ -170,7 +202,7 @@ fun RecipeCard(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "${recipe.tiempoPreparacion} min",
+                                text = RecipeDurationUtils.formatReadable(durationSeconds),
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
