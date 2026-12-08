@@ -20,6 +20,7 @@ local.properties
 !.env.example
 *.jks
 *.keystore
+app/google-services.json
 
 # Archivos generados
 .DS_Store
